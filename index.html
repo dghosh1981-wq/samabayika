@@ -935,6 +935,9 @@
               <button onclick="setReportView('monthwise')" id="btn-rep-monthwise" class="rep-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
                 Monthwise Report
               </button>
+              <button onclick="setReportView('monthly_statement')" id="btn-rep-monthly_statement" class="rep-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
+                Monthly Statement
+              </button>
               <button onclick="setReportView('memberwise')" id="btn-rep-memberwise" class="rep-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-slate-100 text-slate-700 hover:bg-slate-200 transition">
                 Memberwise Statement
               </button>
@@ -1191,13 +1194,19 @@
       DEFAULT_FIREBASE_URL: "https://samabayika-fund-default-rtdb.asia-southeast1.firebasedatabase.app",
       DEFAULT_CHANNEL_ID: "samabayika-v7",
       DEFAULT_ADMIN_ID: "dghosh1981",
-      DEFAULT_ADMIN_PIN: "1481",
-      SETTINGS_ACCESS_PIN: "148111",
-      SPECIAL_FY_SECURITY_PIN: "14811",
+      // Stored as SHA-256 hashes (not plain text in Notepad) — Note: true security requires Firebase Auth / backend verification
+      DEFAULT_ADMIN_PIN_HASH: "f525eef4f03ab81983392564bc44fea01267b8cd44fc5fd45f1974cb9a6bcd46",
+      SETTINGS_ACCESS_PIN_HASH: "1c4ebccc903ec80e507025b8010956fdb2cca5153e8f7b420fdcfe7f95816131",
+      SPECIAL_FY_SECURITY_PIN_HASH: "2f740492044a5a10ec52940afcc16a1a2757db4e4feb6eb15eca3965c94b3354",
       DEFAULT_GDRIVE_SCRIPT_URL: "https://script.google.com/macros/s/AKfycbxpVfPlS9XRftaQ3pqcFZo7yX2nhnGTTUv0v1ageMcdZdl7Qg15zfP98p96ZiO4lGvA/exec",
       DEFAULT_GDRIVE_SCRIPT_KEY: "148111",
       DEFAULT_SUBTITLE: "Your Friend In Need"
     };
+
+    async function sha256Hex(str) {
+      const buf = await crypto.subtle.digest("SHA-256", new TextEncoder().encode(String(str)));
+      return Array.from(new Uint8Array(buf)).map(b => b.toString(16).padStart(2, "0")).join("");
+    }
 
     // =========================================================================
     // 2. UTILITIES & FORMATTING
@@ -1325,14 +1334,20 @@
     // --- Reusable PIN / Password Prompt Modal ---
     let activePinPromptHandler = null;
 
-    function requestPinVerification({ title, description, label, expectedPin, onSuccess }) {
+    function requestPinVerification({ title, description, label, expectedPin, expectedHash, onSuccess }) {
       document.getElementById("pin-prompt-title").textContent = title;
       document.getElementById("pin-prompt-desc").textContent = description;
       document.getElementById("pin-prompt-label").textContent = label || "Enter PIN / Password *";
       const inp = document.getElementById("pin-prompt-input");
       inp.value = "";
-      activePinPromptHandler = (entered) => {
-        if (entered === expectedPin) {
+      activePinPromptHandler = async (entered) => {
+        let isMatch = false;
+        if (expectedHash) {
+          isMatch = (await sha256Hex(entered)) === expectedHash;
+        } else {
+          isMatch = entered === expectedPin;
+        }
+        if (isMatch) {
           closePinPromptModal();
           onSuccess();
         } else {
@@ -1367,7 +1382,7 @@
       societyName: "Samabayika",
       societySubtitle: CLOUD_CONFIG.DEFAULT_SUBTITLE,
       adminId: CLOUD_CONFIG.DEFAULT_ADMIN_ID,
-      adminPin: CLOUD_CONFIG.DEFAULT_ADMIN_PIN,
+      adminPin: "",
       firebaseUrl: CLOUD_CONFIG.DEFAULT_FIREBASE_URL,
       channelId: CLOUD_CONFIG.DEFAULT_CHANNEL_ID,
       gdriveScriptUrl: CLOUD_CONFIG.DEFAULT_GDRIVE_SCRIPT_URL,
@@ -1773,7 +1788,7 @@
         societyName: "Samabayika",
         societySubtitle: CLOUD_CONFIG.DEFAULT_SUBTITLE,
         adminId: CLOUD_CONFIG.DEFAULT_ADMIN_ID,
-        adminPin: CLOUD_CONFIG.DEFAULT_ADMIN_PIN,
+        adminPin: "",
         firebaseUrl: CLOUD_CONFIG.DEFAULT_FIREBASE_URL,
         channelId: CLOUD_CONFIG.DEFAULT_CHANNEL_ID,
         updatedAt: Date.now(),
@@ -2259,7 +2274,8 @@
       const pin = document.getElementById("login-admin-pin").value.trim();
       const remember = document.getElementById("chk-remember-admin").checked;
 
-      if (id === db.adminId && pin === db.adminPin) {
+      const pinOk = db.adminPin ? (pin === db.adminPin) : ((await sha256Hex(pin)) === CLOUD_CONFIG.DEFAULT_ADMIN_PIN_HASH);
+      if (id === db.adminId && pinOk) {
         persistSavedCredentialsOnPhone("admin", id, pin, remember);
         session.role = "admin";
         session.memberCode = null;
@@ -2486,7 +2502,7 @@
           title: "Cloud & Settings Access",
           description: "Enter the 6-digit security PIN to access Cloud & Settings.",
           label: "6-Digit Settings PIN *",
-          expectedPin: CLOUD_CONFIG.SETTINGS_ACCESS_PIN,
+          expectedHash: CLOUD_CONFIG.SETTINGS_ACCESS_PIN_HASH,
           onSuccess: () => {
             session.settingsUnlocked = true;
             navigateTo("settings");
@@ -2558,7 +2574,7 @@
         title: `Unlock Fund Year ${db.activeFundYear}`,
         description: `Special request: Enter the special 5-digit security PIN to unlock closed Fund Year ${db.activeFundYear} for editing.`,
         label: "Special Security PIN *",
-        expectedPin: CLOUD_CONFIG.SPECIAL_FY_SECURITY_PIN,
+        expectedHash: CLOUD_CONFIG.SPECIAL_FY_SECURITY_PIN_HASH,
         onSuccess: () => {
           fy.isClosed = false;
           saveDatabase();
@@ -2579,7 +2595,7 @@
         title: `Delete Fund Year ${targetYear}`,
         description: `Enter the special security PIN to permanently delete Fund Year ${targetYear} and all its records.`,
         label: "Special Security PIN *",
-        expectedPin: CLOUD_CONFIG.SPECIAL_FY_SECURITY_PIN,
+        expectedHash: CLOUD_CONFIG.SPECIAL_FY_SECURITY_PIN_HASH,
         onSuccess: () => {
           delete db.fundYears[targetYear];
           const remaining = Object.keys(db.fundYears).sort();
@@ -3516,7 +3532,7 @@
       const active = document.getElementById(`btn-rep-${view}`);
       if (active) active.className = "rep-tab-btn px-3.5 py-2 rounded-xl text-xs font-bold bg-samabay-700 text-white transition";
 
-      document.getElementById("rep-month-filter").classList.toggle("hidden", view !== "monthwise");
+      document.getElementById("rep-month-filter").classList.toggle("hidden", view !== "monthwise" && view !== "monthly_statement");
       document.getElementById("rep-member-filter").classList.toggle("hidden", view !== "memberwise");
       renderAdminReport();
     }
@@ -3547,6 +3563,8 @@
       const sheet = document.getElementById("admin-a4-sheet");
       if (session.reportView === "monthwise") {
         sheet.innerHTML = generateMonthwiseA4HTML(ledger, session.reportMonth);
+      } else if (session.reportView === "monthly_statement") {
+        sheet.innerHTML = generateMonthlyStatementA4HTML(ledger, session.reportMonth);
       } else if (session.reportView === "memberwise") {
         sheet.innerHTML = generateMemberA4HTML(ledger, session.reportMemberId);
       } else {
@@ -3835,6 +3853,143 @@
       `;
     }
 
+    function generateMonthlyStatementA4HTML(ledger, monthIdx) {
+      const { fy, monthlySummaries, memberLedger } = ledger;
+      const mSum = monthlySummaries[monthIdx];
+      const md = fy.months[monthIdx] || {};
+
+      let sumSub = 0, sumNewLoan = 0, sumRepaid = 0, sumInt = 0, sumTotal = 0;
+
+      const rows = fy.members.map((mem, idx) => {
+        const r = memberLedger[mem.id].monthlyRows[monthIdx];
+        const rowTotal = round2((r.subPaid || 0) + (r.loanRepaid || 0) + (r.loanInt || 0));
+        sumSub = round2(sumSub + (r.subPaid || 0));
+        sumNewLoan = round2(sumNewLoan + (r.loanTaken || 0));
+        sumRepaid = round2(sumRepaid + (r.loanRepaid || 0));
+        sumInt = round2(sumInt + (r.loanInt || 0));
+        sumTotal = round2(sumTotal + rowTotal);
+
+        const bg = idx % 2 === 1 ? "#f8fafc" : "#ffffff";
+        const closedBadge = !r.isActive ? ` <span style="color:#be123c;font-size:8px;">(Closed)</span>` : "";
+
+        return `
+          <tr style="background: ${bg}; border-bottom: 1px solid #94a3b8; height: 24px;">
+            <td style="padding: 4.5px 4px; text-align: center; border-right: 1px solid #cbd5e1; font-size: 9.5px;">${idx + 1}</td>
+            <td style="padding: 4.5px 4px; text-align: center; border-right: 1px solid #cbd5e1; font-family: monospace; font-weight: 700; font-size: 9.2px;">${escapeHTML(mem.code)}</td>
+            <td style="padding: 4.5px 6px; border-right: 1px solid #cbd5e1; font-weight: 600; font-size: 9.6px;">${escapeHTML(mem.name)}${closedBadge}</td>
+            <td style="padding: 4.5px 4px; text-align: center; border-right: 1px solid #cbd5e1; font-size: 9px; color: #334155;">${r.paymentDate ? formatShortDate(r.paymentDate) : ""}</td>
+            <td style="padding: 4.5px 4px; text-align: right; border-right: 1px solid #cbd5e1; font-size: 9.5px;">${r.subPaid > 0 ? formatINR(r.subPaid) : ""}</td>
+            <td style="padding: 4.5px 4px; text-align: right; border-right: 1px solid #cbd5e1; font-size: 9.5px;">${r.loanTaken > 0 ? formatINR(r.loanTaken) : ""}</td>
+            <td style="padding: 4.5px 4px; text-align: right; border-right: 1px solid #cbd5e1; font-size: 9.5px;">${r.loanRepaid > 0 ? formatINR(r.loanRepaid) : ""}</td>
+            <td style="padding: 4.5px 4px; text-align: right; border-right: 1px solid #cbd5e1; font-size: 9.5px;">${r.loanInt > 0 ? formatINR(r.loanInt, true) : ""}</td>
+            <td style="padding: 4.5px 4px; text-align: right; border-right: 1px solid #cbd5e1; font-size: 9.6px; font-weight: 700; color: #064e3b;">${rowTotal > 0 ? formatINR(rowTotal, true) : ""}</td>
+            <td style="padding: 4.5px 4px; text-align: center; font-size: 9.5px;"></td>
+          </tr>
+        `;
+      }).join("");
+
+      const agmExp = monthIdx === 11 ? round2(fy.decemberAgmExpense || 0) : 0;
+      const totalInflow = round2(mSum.subsCollected + mSum.loanRepaidCash + mSum.loanInterest + mSum.bankIncome);
+      const netToBank = round2(totalInflow - mSum.loansDisbursed - mSum.regularExpense - agmExp - mSum.withdrawalsCash);
+
+      return `
+        <div data-monthly-statement="true" style="border-bottom: 2.5px solid #065f46; padding-bottom: 6px; margin-bottom: 8px; display: flex; justify-content: space-between; align-items: flex-start;">
+          <div>
+            <div style="font-size: 21px; font-weight: 800; color: #064e3b; letter-spacing: -0.02em; line-height: 1.1;">${escapeHTML(db.societyName || "SAMABAYIKA")}</div>
+            <div style="font-size: 10.5px; color: #475569; margin-top: 2px;">${escapeHTML(db.societySubtitle || CLOUD_CONFIG.DEFAULT_SUBTITLE)} &bull; Monthly Collection &amp; Loan Recovery Sheet</div>
+            <div style="font-size: 13.5px; font-weight: 800; color: #0f172a; margin-top: 4px; letter-spacing: 0.02em;">MONTHLY STATEMENT — ${MONTHS[monthIdx].toUpperCase()}</div>
+          </div>
+          <div style="background: #ecfdf5; border: 1.5px solid #059669; border-radius: 6px; padding: 5px 10px; font-size: 10px; color: #064e3b; min-width: 185px; line-height: 1.5;">
+            <div><strong>Month:</strong> ${MONTHS[monthIdx]} ${escapeHTML(db.activeFundYear)}</div>
+            <div><strong>Fund Year (FY):</strong> ${escapeHTML(db.activeFundYear)}</div>
+            <div><strong>Meeting Date:</strong> _____________</div>
+          </div>
+        </div>
+
+        <table style="width: 100%; border-collapse: collapse; font-size: 9.5px; border: 1.2px solid #64748b;" class="tabular-nums">
+          <thead>
+            <tr style="background: #064e3b; color: #ffffff; font-size: 8.6px; text-transform: uppercase; height: 28px;">
+              <th style="padding: 5px 3px; text-align: center; width: 4.5%; border-right: 1px solid #047857;">Sl.</th>
+              <th style="padding: 5px 3px; text-align: center; width: 9.5%; border-right: 1px solid #047857;">Member ID</th>
+              <th style="padding: 5px 6px; text-align: left; width: 22.5%; border-right: 1px solid #047857;">Member Name</th>
+              <th style="padding: 5px 3px; text-align: center; width: 9.5%; border-right: 1px solid #047857;">Pay Date</th>
+              <th style="padding: 5px 3px; text-align: right; width: 9%; border-right: 1px solid #047857;">Sub Deposit<br/>(₹)</th>
+              <th style="padding: 5px 3px; text-align: right; width: 8.5%; border-right: 1px solid #047857;">New Loan<br/>(₹)</th>
+              <th style="padding: 5px 3px; text-align: right; width: 9%; border-right: 1px solid #047857;">Loan Repaid<br/>(₹)</th>
+              <th style="padding: 5px 3px; text-align: right; width: 8%; border-right: 1px solid #047857;">Loan Int.<br/>(₹)</th>
+              <th style="padding: 5px 3px; text-align: right; width: 9.5%; border-right: 1px solid #047857;">Total Recd.<br/>(₹)</th>
+              <th style="padding: 5px 3px; text-align: center; width: 8%;">Signature</th>
+            </tr>
+          </thead>
+          <tbody>
+            ${rows || '<tr><td colspan="10" style="padding:14px;text-align:center;color:#64748b;font-size:10.5px;">No members recorded for this Fund Year.</td></tr>'}
+          </tbody>
+          <tfoot>
+            <tr style="background: #ecfdf5; border-top: 2px solid #064e3b; font-weight: 800; color: #064e3b; height: 26px; font-size: 9.8px;">
+              <td colspan="4" style="padding: 5px 6px; text-align: right; border-right: 1px solid #94a3b8;">MONTHLY TOTAL (₹)</td>
+              <td style="padding: 5px 4px; text-align: right; border-right: 1px solid #94a3b8;">${formatINR(sumSub)}</td>
+              <td style="padding: 5px 4px; text-align: right; border-right: 1px solid #94a3b8;">${formatINR(sumNewLoan)}</td>
+              <td style="padding: 5px 4px; text-align: right; border-right: 1px solid #94a3b8;">${formatINR(sumRepaid)}</td>
+              <td style="padding: 5px 4px; text-align: right; border-right: 1px solid #94a3b8;">${formatINR(sumInt, true)}</td>
+              <td style="padding: 5px 4px; text-align: right; border-right: 1px solid #94a3b8;">${formatINR(sumTotal, true)}</td>
+              <td style="padding: 5px 4px;"></td>
+            </tr>
+          </tfoot>
+        </table>
+
+        <div style="margin-top: 10px;">
+          <div style="font-size: 10px; font-weight: 800; color: #064e3b; text-transform: uppercase; margin-bottom: 4px; letter-spacing: 0.02em;">
+            Monthly Income, Expenditure &amp; Bank Deposit Summary
+          </div>
+          <table style="width: 100%; border-collapse: collapse; font-size: 9.5px; border: 1.2px solid #94a3b8;" class="tabular-nums">
+            <tbody>
+              <tr style="height: 23px;">
+                <td style="padding: 4.5px 7px; background: #f8fafc; font-weight: 600; width: 32%; border: 1px solid #94a3b8;">Total Subscriptions Collected (₹)</td>
+                <td style="padding: 4.5px 7px; text-align: right; font-weight: 700; width: 18%; border: 1px solid #94a3b8;">${formatINR(mSum.subsCollected)}</td>
+                <td style="padding: 4.5px 7px; background: #f8fafc; font-weight: 600; width: 32%; border: 1px solid #94a3b8;">Regular Monthly Expenditure (₹)</td>
+                <td style="padding: 4.5px 7px; text-align: right; font-weight: 700; width: 18%; border: 1px solid #94a3b8; color: #be123c;">${formatINR(mSum.regularExpense, true)}</td>
+              </tr>
+              <tr style="height: 23px;">
+                <td style="padding: 4.5px 7px; background: #f8fafc; font-weight: 600; border: 1px solid #94a3b8;">Total Loan Repaid + Loan Int. (₹)</td>
+                <td style="padding: 4.5px 7px; text-align: right; font-weight: 700; border: 1px solid #94a3b8;">${formatINR(mSum.loanRepaidCash + mSum.loanInterest, true)}</td>
+                <td style="padding: 4.5px 7px; background: #f8fafc; font-weight: 600; border: 1px solid #94a3b8;">December AGM Expense (if Dec) (₹)</td>
+                <td style="padding: 4.5px 7px; text-align: right; font-weight: 700; border: 1px solid #94a3b8;">${agmExp > 0 ? formatINR(agmExp, true) : "—"}</td>
+              </tr>
+              <tr style="height: 23px;">
+                <td style="padding: 4.5px 7px; background: #f8fafc; font-weight: 600; border: 1px solid #94a3b8;">Bank Interest / Misc. Income (₹)</td>
+                <td style="padding: 4.5px 7px; text-align: right; font-weight: 700; border: 1px solid #94a3b8; color: #047857;">${formatINR(mSum.bankIncome, true)}</td>
+                <td style="padding: 4.5px 7px; background: #f8fafc; font-weight: 600; border: 1px solid #94a3b8;">New Loans Disbursed (₹)</td>
+                <td style="padding: 4.5px 7px; text-align: right; font-weight: 700; border: 1px solid #94a3b8;">${formatINR(mSum.loansDisbursed)}</td>
+              </tr>
+              <tr style="background: #ecfdf5; font-weight: 800; color: #064e3b; height: 26px;">
+                <td style="padding: 5px 7px; border: 1px solid #94a3b8;">Total Cash Inflow (₹)</td>
+                <td style="padding: 5px 7px; text-align: right; border: 1px solid #94a3b8;">${formatINR(totalInflow, true)}</td>
+                <td style="padding: 5px 7px; border: 1px solid #94a3b8;">Net Cash to Savings Bank (₹)</td>
+                <td style="padding: 5px 7px; text-align: right; border: 1px solid #94a3b8;">${formatINR(netToBank, true)}</td>
+              </tr>
+            </tbody>
+          </table>
+        </div>
+
+        <div style="margin-top: 8px; font-size: 9.5px; color: #334155;">
+          <strong>Expense / Income Notes:</strong>
+          ${escapeHTML([md.incomeNote, md.expenseNote, monthIdx === 11 ? fy.decemberAgmNote : ""].filter(Boolean).join(" | ") || "________________________________________________________________________________")}
+        </div>
+
+        <div style="margin-top: 26px; padding-top: 8px; display: flex; justify-content: space-between; font-size: 10.5px; color: #334155;">
+          <div style="text-align: center; width: 28%;">
+            <div style="border-top: 1.2px solid #64748b; padding-top: 4px; font-weight: 700;">Treasurer</div>
+          </div>
+          <div style="text-align: center; width: 28%;">
+            <div style="border-top: 1.2px solid #64748b; padding-top: 4px; font-weight: 700;">Secretary</div>
+          </div>
+          <div style="text-align: center; width: 28%;">
+            <div style="border-top: 1.2px solid #64748b; padding-top: 4px; font-weight: 700;">President</div>
+          </div>
+        </div>
+      `;
+    }
+
     function isAndroidAPKEnvironment() {
       const ua = navigator.userAgent || "";
       return /Android/i.test(ua) && (/; wv\)/i.test(ua) || window.location.protocol === "file:" || typeof window.Website2APK !== "undefined");
@@ -3881,19 +4036,29 @@
       clone.style.webkitFontSmoothing = "antialiased";
       clone.style.textRendering = "geometricPrecision";
 
+      const isMonthlyStmt = Boolean(clone.querySelector("[data-monthly-statement]"));
       clone.querySelectorAll("table").forEach(tbl => {
         tbl.style.width = "100%";
         tbl.style.maxWidth = "100%";
         tbl.style.tableLayout = "fixed";
-        tbl.style.fontSize = "7.2px";
-        tbl.style.lineHeight = "1.28";
-        tbl.querySelectorAll("th, td").forEach(cell => {
-          cell.style.padding = "3.5px 2.5px";
-          cell.style.whiteSpace = "normal";
-          cell.style.wordBreak = "break-word";
-          cell.style.overflowWrap = "break-word";
-          cell.style.webkitFontSmoothing = "antialiased";
-        });
+        if (!isMonthlyStmt) {
+          tbl.style.fontSize = "7.2px";
+          tbl.style.lineHeight = "1.28";
+          tbl.querySelectorAll("th, td").forEach(cell => {
+            cell.style.padding = "3.5px 2.5px";
+            cell.style.whiteSpace = "normal";
+            cell.style.wordBreak = "break-word";
+            cell.style.overflowWrap = "break-word";
+            cell.style.webkitFontSmoothing = "antialiased";
+          });
+        } else {
+          tbl.querySelectorAll("th, td").forEach(cell => {
+            cell.style.whiteSpace = "normal";
+            cell.style.wordBreak = "break-word";
+            cell.style.overflowWrap = "break-word";
+            cell.style.webkitFontSmoothing = "antialiased";
+          });
+        }
       });
 
       clone.querySelectorAll("tr").forEach(tr => {
